@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cắt Ảnh Chân Dung Hàng Loạt Tự Động (AI)</title>
+    <!-- Tải Tailwind CSS từ CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tải JSZip từ CDN để đóng gói file ZIP -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <!-- Tải font chữ Inter từ Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fafc;
+        }
+        /* Tùy chỉnh thanh cuộn cho danh sách lỗi và vùng preview */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #f1f5f9;
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+        /* Hiệu ứng khi kéo thả file vào vùng dropzone */
+        .dropzone-active {
+            border-color: #2563eb !important;
+            background-color: #eff6ff !important;
+            transform: scale(1.01);
+        }
+    </style>
+</head>
+<body class="text-slate-800 min-h-screen flex flex-col">
+
+    <!-- Thanh tiêu đề -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="bg-blue-600 text-white p-2 rounded-xl shadow-sm">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold text-slate-900 leading-tight">Auto Portrait Cropper AI</h1>
+                    <p class="text-xs text-slate-500">Cắt ảnh thẻ & chân dung 3:4 hàng loạt • Bảo mật 100% trên trình duyệt</p>
+                </div>
+            </div>
+            <!-- Trạng thái mô hình AI -->
+            <div id="modelStatus" class="flex items-center space-x-2 text-xs sm:text-sm font-medium px-3 py-1.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                <span>Đang tải AI MediaPipe...</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Nội dung chính -->
+    <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+
+        <!-- Khu vực thông báo lỗi / cảnh báo tùy chỉnh (thay thế alert) -->
+        <div id="toastNotification" class="hidden fixed bottom-5 right-5 z-50 max-w-md bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl flex items-center space-x-3 transition-all duration-300">
+            <span id="toastIcon">ℹ️</span>
+            <p id="toastMessage" class="text-sm font-medium"></p>
+            <button onclick="hideToast()" class="text-slate-400 hover:text-white ml-2">✕</button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- Cột trái: Cấu hình & Nút điều khiển -->
+            <div class="lg:col-span-4 space-y-6">
+                
+                <!-- Card Cài đặt khung cắt -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-5">
+                    <h2 class="text-base font-semibold text-slate-900 flex items-center space-x-2 border-b border-slate-100 pb-3">
+                        <svg class="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+                        </svg>
+                        <span>Tùy chỉnh khung cắt (Tỉ lệ 3:4)</span>
+                    </h2>
+
+                    <!-- Độ rộng khung lấy vai -->
+                    <div class="space-y-2">
+                        <div class="flex justify-between text-sm">
+                            <label for="widthScale" class="font-medium text-slate-700">Độ rộng khung (Lấy vai)</label>
+                            <span id="widthScaleVal" class="font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded">1.2x</span>
+                        </div>
+                        <input id="widthScale" type="range" min="1.0" max="4.5" step="0.1" value="1.2" 
+                               class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600">
+                        <p class="text-xs text-slate-500">Số lần bề ngang khuôn mặt. Càng lớn sẽ lấy càng rộng xuống phần vai và ngực.</p>
+                    </div>
+
+                    <!-- Khoảng trống đỉnh đầu -->
+                    <div class="space-y-2">
+                        <div class="flex justify-between text-sm">
+                            <label for="topMargin" class="font-medium text-slate-700">Khoảng trống đỉnh đầu</label>
+                            <span id="topMarginVal" class="font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded">18%</span>
+                        </div>
+                        <input id="topMargin" type="range" min="0" max="40" step="1" value="18" 
+                               class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600">
+                        <p class="text-xs text-slate-500">Khoảng cách từ mép trên ảnh đến vùng tóc/đỉnh đầu (tính theo % chiều cao ảnh cắt).</p>
+                    </div>
+
+                    <!-- Kích thước đầu ra -->
+                    <div class="space-y-2 pt-1">
+                        <label for="outputSize" class="block text-sm font-medium text-slate-700">Kích thước ảnh đầu ra</label>
+                        <select id="outputSize" class="w-full bg-slate-50 border border-slate-300 text-slate-800 text-sm rounded-xl focus:ring-blue-500 focus:border-blue-500 block p-2.5 outline-none transition">
+                            <option value="600x800">600 x 800 px (Chuẩn ảnh thẻ / Web)</option>
+                            <option value="900x1200" selected>900 x 1200 px (Độ nét cao / In ấn)</option>
+                            <option value="original">Giữ nguyên độ phân giải gốc sau cắt</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Card Thống kê & Thao tác -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+                    <div class="grid grid-cols-3 gap-2 text-center">
+                        <div class="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                            <div id="statTotal" class="text-xl font-bold text-slate-800">0</div>
+                            <div class="text-[11px] text-slate-500 font-medium uppercase">Tổng ảnh</div>
+                        </div>
+                        <div class="bg-emerald-50 p-3 rounded-xl border border-emerald-100">
+                            <div id="statSuccess" class="text-xl font-bold text-emerald-600">0</div>
+                            <div class="text-[11px] text-emerald-700 font-medium uppercase">Thành công</div>
+                        </div>
+                        <div class="bg-rose-50 p-3 rounded-xl border border-rose-100">
+                            <div id="statFailed" class="text-xl font-bold text-rose-600">0</div>
+                            <div class="text-[11px] text-rose-700 font-medium uppercase">Lỗi / Không rõ</div>
+                        </div>
+                    </div>
+
+                    <div class="space-y-2.5 pt-2">
+                        <button id="btnProcess" disabled 
+                                class="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold rounded-xl shadow-sm transition flex items-center justify-center space-x-2">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            <span>Bắt đầu cắt ảnh hàng loạt</span>
+                        </button>
+
+                        <button id="btnDownloadZip" disabled 
+                                class="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white font-semibold rounded-xl shadow-sm transition flex items-center justify-center space-x-2">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                            </svg>
+                            <span>Tải về file ZIP (.zip)</span>
+                        </button>
+
+                        <button id="btnClear" 
+                                class="w-full py-2 px-4 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 font-medium text-sm rounded-xl transition hidden">
+                            Xóa danh sách & làm lại
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Danh sách file lỗi -->
+                <div id="errorPanel" class="hidden bg-white rounded-2xl shadow-sm border border-rose-200 p-5 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-sm font-semibold text-rose-700 flex items-center space-x-1.5">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                            </svg>
+                            <span>File cần kiểm tra lại</span>
+                        </h3>
+                        <button id="btnCopyErrors" class="text-xs text-blue-600 hover:underline font-medium">Sao chép tên file</button>
+                    </div>
+                    <ul id="errorList" class="text-xs text-slate-600 space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-1"></ul>
+                </div>
+
+            </div>
+
+            <!-- Cột phải: Vùng kéo thả, Tiến trình & Xem trước -->
+            <div class="lg:col-span-8 space-y-6">
+                
+                <!-- Vùng Dropzone chọn file / thư mục -->
+                <div id="dropzone" class="bg-white border-2 border-dashed border-slate-300 rounded-2xl p-8 sm:p-10 text-center transition-all duration-200 cursor-pointer hover:border-blue-400 hover:bg-slate-50/50">
+                    <!-- Input chọn nhiều file ảnh -->
+                    <input type="file" id="fileInput" multiple accept="image/jpeg,image/png,image/webp" class="hidden">
+                    <!-- Input chọn cả thư mục -->
+                    <input type="file" id="folderInput" webkitdirectory directory multiple class="hidden">
+                    
+                    <div class="max-w-md mx-auto space-y-4">
+                        <div class="w-16 h-16 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto shadow-sm">
+                            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                            </svg>
+                        </div>
+                        <div>
+                            <h3 class="text-base sm:text-lg font-semibold text-slate-800">Kéo thả ảnh hoặc cả thư mục vào đây</h3>
+                            <p class="text-sm text-slate-500 mt-1">Hỗ trợ xử lý mượt mà 100+ ảnh JPG, PNG cùng lúc. Giữ nguyên tên file gốc.</p>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
+                            <button type="button" onclick="document.getElementById('fileInput').click(); event.stopPropagation();" 
+                                    class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl transition shadow-sm">
+                                Chọn nhiều ảnh
+                            </button>
+                            <button type="button" onclick="document.getElementById('folderInput').click(); event.stopPropagation();" 
+                                    class="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-medium rounded-xl transition shadow-sm">
+                                Chọn cả thư mục
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Thanh tiến trình xử lý -->
+                <div id="progressPanel" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+                    <div class="flex items-center justify-between text-sm">
+                        <span id="progressStatusText" class="font-semibold text-slate-800">Đang xử lý ảnh...</span>
+                        <span id="progressPercent" class="font-bold text-blue-600">0%</span>
+                    </div>
+                    <div class="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+                        <div id="progressBar" class="bg-blue-600 h-3 rounded-full transition-all duration-150" style="width: 0%"></div>
+                    </div>
+                    <div class="flex justify-between text-xs text-slate-500">
+                        <span id="progressCount">0 / 0 ảnh</span>
+                        <span id="progressCurrentFile" class="truncate max-w-xs italic"></span>
+                    </div>
+                </div>
+
+                <!-- Khu vực xem trước (Preview) -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+                    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                        <h2 class="text-base font-semibold text-slate-900 flex items-center space-x-2">
+                            <svg class="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+                            </svg>
+                            <span>Xem trước kết quả</span>
+                        </h2>
+                        <span id="previewBadge" class="text-xs text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">Hiển thị tối đa 30 ảnh đầu</span>
+                    </div>
+
+                    <div id="previewEmpty" class="py-12 text-center text-slate-400 text-sm">
+                        <p>Các ảnh sau khi cắt sẽ hiển thị xem trước tại đây để bạn kiểm tra nhanh căn lề trước khi tải file ZIP.</p>
+                    </div>
+
+                    <div id="previewGrid" class="hidden grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 max-h-[600px] overflow-y-auto custom-scrollbar pr-1">
+                        <!-- Các ảnh preview sẽ được chèn bằng JavaScript -->
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </main>
+
+    <footer class="bg-white border-t border-slate-200 py-4 mt-8">
+        <div class="max-w-7xl mx-auto px-4 text-center text-xs text-slate-500">
+            Sử dụng <strong>MediaPipe Tasks Vision</strong> (BlazeFace Short-Range) & <strong>JSZip</strong>. Mọi dữ liệu hình ảnh đều được xử lý cục bộ trong bộ nhớ máy của bạn.
+        </div>
+    </footer>
+
+    <!-- Mã nguồn chính sử dụng ES Module để import trực tiếp MediaPipe từ CDN -->
+    <script type="module">
+        import { FaceDetector, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+        // Các biến trạng thái toàn cục
+        let faceDetector = null;
+        let selectedFiles = [];
+        let processedZip = null;
+        let failedItems = [];
+        let isProcessing = false;
+        let previewObjectUrls = [];
+
+        // Các phần tử DOM
+        const modelStatus = document.getElementById('modelStatus');
+        const dropzone = document.getElementById('dropzone');
+        const fileInput = document.getElementById('fileInput');
+        const folderInput = document.getElementById('folderInput');
+        
+        const widthScaleInput = document.getElementById('widthScale');
+        const widthScaleVal = document.getElementById('widthScaleVal');
+        const topMarginInput = document.getElementById('topMargin');
+        const topMarginVal = document.getElementById('topMarginVal');
+        const outputSizeSelect = document.getElementById('outputSize');
+
+        const statTotal = document.getElementById('statTotal');
+        const statSuccess = document.getElementById('statSuccess');
+        const statFailed = document.getElementById('statFailed');
+
+        const btnProcess = document.getElementById('btnProcess');
+        const btnDownloadZip = document.getElementById('btnDownloadZip');
+        const btnClear = document.getElementById('btnClear');
+
+        const progressPanel = document.getElementById('progressPanel');
+        const progressStatusText = document.getElementById('progressStatusText');
+        const progressPercent = document.getElementById('progressPercent');
+        const progressBar = document.getElementById('progressBar');
+        const progressCount = document.getElementById('progressCount');
+        const progressCurrentFile = document.getElementById('progressCurrentFile');
+
+        const previewEmpty = document.getElementById('previewEmpty');
+        const previewGrid = document.getElementById('previewGrid');
+        const errorPanel = document.getElementById('errorPanel');
+        const errorList = document.getElementById('errorList');
+        const btnCopyErrors = document.getElementById('btnCopyErrors');
+
+        // Hàm hiển thị thông báo Toast (thay thế alert)
+        window.showToast = function(message, type = 'info') {
+            const toast = document.getElementById('toastNotification');
+            const msgEl = document.getElementById('toastMessage');
+            const iconEl = document.getElementById('toastIcon');
+            
+            msgEl.textContent = message;
+            iconEl.textContent = type === 'error' ? '⚠️' : (type === 'success' ? '✅' : 'ℹ️');
+            toast.classList.remove('hidden');
+            
+            setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 4000);
+        };
+        window.hideToast = function() {
+            document.getElementById('toastNotification').classList.add('hidden');
+        };
+
+        // 1. Khởi tạo MediaPipe Face Detector
+        async function initializeFaceDetector() {
+            try {
+                const vision = await FilesetResolver.forVisionTasks(
+                    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+                );
+                faceDetector = await FaceDetector.createFromOptions(vision, {
+                    baseOptions: {
+                        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
+                        delegate: "GPU" // Ưu tiên tăng tốc GPU trên trình duyệt Chrome/Edge
+                    },
+                    runningMode: "IMAGE",
+                    minDetectionConfidence: 0.45
+                });
+
+                modelStatus.className = "flex items-center space-x-2 text-xs sm:text-sm font-medium px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200";
+                modelStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>AI đã sẵn sàng</span>`;
+                updateProcessButtonState();
+            } catch (error) {
+                console.error("Lỗi khởi tạo MediaPipe (GPU), thử fallback về CPU...", error);
+                try {
+                    const vision = await FilesetResolver.forVisionTasks(
+                        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+                    );
+                    faceDetector = await FaceDetector.createFromOptions(vision, {
+                        baseOptions: {
+                            modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
+                            delegate: "CPU"
+                        },
+                        runningMode: "IMAGE",
+                        minDetectionConfidence: 0.45
+                    });
+                    modelStatus.className = "flex items-center space-x-2 text-xs sm:text-sm font-medium px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200";
+                    modelStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>AI đã sẵn sàng (CPU)</span>`;
+                    updateProcessButtonState();
+                } catch (cpuError) {
+                    modelStatus.className = "flex items-center space-x-2 text-xs sm:text-sm font-medium px-3 py-1.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200";
+                    modelStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>Lỗi tải mô hình AI</span>`;
+                    showToast("Không thể tải mô hình AI. Vui lòng kiểm tra kết nối mạng.", "error");
+                }
+            }
+        }
+
+        // Gọi khởi tạo ngay khi mở trang
+        initializeFaceDetector();
+
+        // Cập nhật giá trị hiển thị của thanh trượt
+        widthScaleInput.addEventListener('input', () => {
+            widthScaleVal.textContent = `${parseFloat(widthScaleInput.value).toFixed(1)}x`;
+        });
+        topMarginInput.addEventListener('input', () => {
+            topMarginVal.textContent = `${topMarginInput.value}%`;
+        });
+
+        // Cập nhật trạng thái nút Bắt đầu
+        function updateProcessButtonState() {
+            btnProcess.disabled = !(faceDetector && selectedFiles.length > 0 && !isProcessing);
+        }
+
+        // Lọc chỉ lấy file ảnh hợp lệ (JPG, PNG, WEBP)
+        function isImageFile(file) {
+            const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
+            if (validTypes.includes(file.type)) return true;
+            return /\.(jpe?g|png|webp)$/i.test(file.name);
+        }
+
+        // Nạp danh sách file vào ứng dụng
+        function handleFilesAdded(files) {
+            const imageFiles = Array.from(files).filter(isImageFile);
+            if (imageFiles.length === 0) {
+                showToast("Không tìm thấy file ảnh hợp lệ (JPG, PNG).", "error");
+                return;
+            }
+            selectedFiles = imageFiles;
+            statTotal.textContent = selectedFiles.length;
+            statSuccess.textContent = "0";
+            statFailed.textContent = "0";
+            btnClear.classList.remove('hidden');
+            btnDownloadZip.disabled = true;
+            errorPanel.classList.add('hidden');
+            progressPanel.classList.add('hidden');
+            updateProcessButtonState();
+            showToast(`Đã nạp ${selectedFiles.length} ảnh sẵn sàng xử lý.`, "success");
+        }
+
+        // Sự kiện chọn file từ nút
+        fileInput.addEventListener('change', (e) => handleFilesAdded(e.target.files));
+        folderInput.addEventListener('change', (e) => handleFilesAdded(e.target.files));
+
+        // Đọc đệ quy toàn bộ file trong thư mục khi kéo thả
+        async function readAllEntries(directoryReader) {
+            let entries = [];
+            let readBatch = async () => {
+                return new Promise((resolve, reject) => {
+                    directoryReader.readEntries(resolve, reject);
+                });
+            };
+            let batch = await readBatch();
+            while (batch.length > 0) {
+                entries = entries.concat(batch);
+                batch = await readBatch();
+            }
+            return entries;
+        }
+
+        async function getFilesFromDataTransferItems(items) {
+            const files = [];
+            async function traverseEntry(entry) {
+                if (entry.isFile) {
+                    const file = await new Promise((resolve) => entry.file(resolve));
+                    files.push(file);
+                } else if (entry.isDirectory) {
+                    const reader = entry.createReader();
+                    const entries = await readAllEntries(reader);
+                    for (const child of entries) {
+                        await traverseEntry(child);
+                    }
+                }
+            }
+
+            const promises = [];
+            for (const item of items) {
+                const entry = item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
+                if (entry) {
+                    promises.push(traverseEntry(entry));
+                } else if (item.kind === 'file') {
+                    const file = item.getAsFile();
+                    if (file) files.push(file);
+                }
+            }
+            await Promise.all(promises);
+            return files;
+        }
+
+        // Sự kiện kéo thả trên Dropzone
+        dropzone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropzone.classList.add('dropzone-active');
+        });
+        dropzone.addEventListener('dragleave', () => {
+            dropzone.classList.remove('dropzone-active');
+        });
+        dropzone.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            dropzone.classList.remove('dropzone-active');
+            if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
+                const files = await getFilesFromDataTransferItems(e.dataTransfer.items);
+                handleFilesAdded(files);
+            } else if (e.dataTransfer.files) {
+                handleFilesAdded(e.dataTransfer.files);
+            }
+        });
+        dropzone.addEventListener('click', () => fileInput.click());
+
+        // Dọn dẹp bộ nhớ Preview URL cũ
+        function clearPreviews() {
+            previewObjectUrls.forEach(url => URL.revokeObjectURL(url));
+            previewObjectUrls = [];
+            previewGrid.innerHTML = '';
+            previewGrid.classList.add('hidden');
+            previewEmpty.classList.remove('hidden');
+        }
+
+        // Nút xóa danh sách làm lại
+        btnClear.addEventListener('click', () => {
+            if (isProcessing) return;
+            selectedFiles = [];
+            processedZip = null;
+            failedItems = [];
+            fileInput.value = '';
+            folderInput.value = '';
+            statTotal.textContent = "0";
+            statSuccess.textContent = "0";
+            statFailed.textContent = "0";
+            btnClear.classList.add('hidden');
+            btnDownloadZip.disabled = true;
+            errorPanel.classList.add('hidden');
+            progressPanel.classList.add('hidden');
+            clearPreviews();
+            updateProcessButtonState();
+        });
+
+        // Sao chép danh sách tên file lỗi
+        btnCopyErrors.addEventListener('click', () => {
+            const text = failedItems.map(item => `${item.name} (${item.reason})`).join('\n');
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+            showToast("Đã sao chép danh sách file lỗi!", "success");
+        });
+
+        // 2. Thuật toán tính toán khung cắt 3:4 & tự động xử lý giới hạn biên
+        function calculateCropBox(imgW, imgH, bbox, widthScale, topMarginPercent) {
+            const faceX = bbox.originX;
+            const faceY = bbox.originY;
+            const faceW = bbox.width;
+            const faceH = bbox.height;
+
+            // Tâm khuôn mặt theo chiều ngang
+            const centerX = faceX + faceW / 2;
+
+            // Chiều rộng khung cắt mong muốn theo hệ số lấy vai
+            let cropW = faceW * widthScale;
+            // Chiều cao tương ứng theo đúng tỉ lệ chuẩn 3:4 (width / height = 3 / 4)
+            let cropH = cropW * (4 / 3);
+
+            // Nếu khung cắt lớn hơn kích thước ảnh gốc -> tự động thu nhỏ giữ nguyên tỉ lệ 3:4
+            if (cropW > imgW) {
+                cropW = imgW;
+                cropH = cropW * (4 / 3);
+            }
+            if (cropH > imgH) {
+                cropH = imgH;
+                cropW = cropH * (3 / 4);
+            }
+
+            // Vị trí X để khuôn mặt nằm giữa theo chiều ngang
+            let cropX = centerX - cropW / 2;
+
+            // Vị trí Y tính dựa trên khoảng trống đỉnh đầu
+            // (BlazeFace bbox thường bắt từ trán/lông mày đến cằm, nên ta chừa thêm phần tóc phía trên)
+            const topOffset = cropH * (topMarginPercent / 100);
+            let cropY = faceY - (faceH * 0.28) - topOffset;
+
+            // Ràng buộc giới hạn biên để không cắt lẹm ra ngoài kích thước ảnh gốc
+            if (cropX < 0) cropX = 0;
+            if (cropX + cropW > imgW) cropX = imgW - cropW;
+            if (cropY < 0) cropY = 0;
+            if (cropY + cropH > imgH) cropY = imgH - cropH;
+
+            return {
+                x: Math.round(cropX),
+                y: Math.round(cropY),
+                w: Math.round(cropW),
+                h: Math.round(cropH)
+            };
+        }
+
+        // Hàm hỗ trợ load file thành đối tượng HTMLImageElement
+        function loadImageFromFile(file) {
+            return new Promise((resolve, reject) => {
+                const url = URL.createObjectURL(file);
+                const img = new Image();
+                img.onload = () => {
+                    URL.revokeObjectURL(url);
+                    resolve(img);
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    reject(new Error("Không thể đọc định dạng ảnh"));
+                };
+                img.src = url;
+            });
+        }
+
+        // Hàm hỗ trợ chuyển canvas sang Blob giữ nguyên định dạng gốc
+        function canvasToBlob(canvas, mimeType, quality) {
+            return new Promise((resolve) => {
+                canvas.toBlob((blob) => resolve(blob), mimeType, quality);
+            });
+        }
+
+        // 3. Hàm chính: Xử lý cắt ảnh hàng loạt
+        btnProcess.addEventListener('click', async () => {
+            if (!faceDetector || selectedFiles.length === 0 || isProcessing) return;
+
+            isProcessing = true;
+            updateProcessButtonState();
+            btnDownloadZip.disabled = true;
+            btnClear.disabled = true;
+            clearPreviews();
+            
+            processedZip = new JSZip();
+            failedItems = [];
+            errorList.innerHTML = '';
+            errorPanel.classList.add('hidden');
+            
+            progressPanel.classList.remove('hidden');
+            progressStatusText.textContent = "Đang nhận diện và cắt ảnh...";
+
+            const widthScale = parseFloat(widthScaleInput.value);
+            const topMarginPercent = parseFloat(topMarginInput.value);
+            const sizeOption = outputSizeSelect.value;
+
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+
+            let successCount = 0;
+            let failCount = 0;
+            const total = selectedFiles.length;
+            const MAX_PREVIEW = 30;
+
+            for (let i = 0; i < total; i++) {
+                const file = selectedFiles[i];
+                progressCurrentFile.textContent = file.name;
+
+                try {
+                    const img = await loadImageFromFile(file);
+                    
+                    // Nhận diện khuôn mặt bằng MediaPipe
+                    const result = faceDetector.detect(img);
+                    
+                    if (!result || !result.detections || result.detections.length === 0) {
+                        throw new Error("Không tìm thấy khuôn mặt");
+                    }
+
+                    // Nếu có nhiều người, chọn khuôn mặt có diện tích lớn nhất
+                    let bestFace = result.detections[0];
+                    let maxArea = bestFace.boundingBox.width * bestFace.boundingBox.height;
+                    for (let j = 1; j < result.detections.length; j++) {
+                        const bbox = result.detections[j].boundingBox;
+                        const area = bbox.width * bbox.height;
+                        if (area > maxArea) {
+                            maxArea = area;
+                            bestFace = result.detections[j];
+                        }
+                    }
+
+                    // Tính toán vùng cắt 3:4
+                    const crop = calculateCropBox(img.naturalWidth, img.naturalHeight, bestFace.boundingBox, widthScale, topMarginPercent);
+
+                    // Xác định kích thước xuất ra
+                    let outW = crop.w;
+                    let outH = crop.h;
+                    if (sizeOption === "600x800") {
+                        outW = 600;
+                        outH = 800;
+                    } else if (sizeOption === "900x1200") {
+                        outW = 900;
+                        outH = 1200;
+                    }
+
+                    canvas.width = outW;
+                    canvas.height = outH;
+                    
+                    // Bật chế độ làm mịn ảnh chất lượng cao
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.imageSmoothingQuality = "high";
+                    ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, 0, 0, outW, outH);
+
+                    // Giữ nguyên định dạng JPG / PNG gốc
+                    let mimeType = file.type;
+                    if (!mimeType || (mimeType !== 'image/png' && mimeType !== 'image/jpeg')) {
+                        mimeType = /\.png$/i.test(file.name) ? 'image/png' : 'image/jpeg';
+                    }
+                    const quality = mimeType === 'image/jpeg' ? 0.92 : undefined;
+
+                    const blob = await canvasToBlob(canvas, mimeType, quality);
+                    if (!blob) throw new Error("Lỗi xuất dữ liệu ảnh");
+
+                    // Thêm vào file ZIP với đúng tên file gốc
+                    processedZip.file(file.name, blob);
+                    successCount++;
+
+                    // Hiển thị xem trước tối đa 30 ảnh đầu tiên
+                    if (successCount <= MAX_PREVIEW) {
+                        previewEmpty.classList.add('hidden');
+                        previewGrid.classList.remove('hidden');
+
+                        const previewUrl = URL.createObjectURL(blob);
+                        previewObjectUrls.push(previewUrl);
+
+                        const card = document.createElement('div');
+                        card.className = "group relative bg-slate-100 rounded-xl overflow-hidden border border-slate-200 aspect-[3/4] shadow-sm";
+                        card.innerHTML = `
+                            <img src="${previewUrl}" alt="${file.name}" class="w-full h-full object-cover">
+                            <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-900/80 via-slate-900/40 to-transparent p-2">
+                                <p class="text-[10px] text-white font-medium truncate" title="${file.name}">${file.name}</p>
+                            </div>
+                        `;
+                        previewGrid.appendChild(card);
+                    }
+
+                } catch (err) {
+                    failCount++;
+                    failedItems.push({ name: file.name, reason: err.message || "Lỗi không xác định" });
+                    const li = document.createElement('li');
+                    li.className = "flex items-start justify-between bg-rose-50 px-2.5 py-1.5 rounded-lg border border-rose-100";
+                    li.innerHTML = `<span class="truncate font-medium text-rose-800 mr-2" title="${file.name}">${file.name}</span><span class="shrink-0 text-[10px] text-rose-600">${err.message}</span>`;
+                    errorList.appendChild(li);
+                }
+
+                // Cập nhật thanh tiến trình & bộ đếm
+                const done = i + 1;
+                const percent = Math.round((done / total) * 100);
+                progressBar.style.width = `${percent}%`;
+                progressPercent.textContent = `${percent}%`;
+                progressCount.textContent = `${done} / ${total} ảnh`;
+                statSuccess.textContent = successCount;
+                statFailed.textContent = failCount;
+
+                // Nhường luồng chính (yield to UI) để trình duyệt không bao giờ bị đơ khi chạy 100+ ảnh
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
+
+            isProcessing = false;
+            btnClear.disabled = false;
+            updateProcessButtonState();
+            progressCurrentFile.textContent = "Hoàn tất!";
+            progressStatusText.textContent = `Đã xử lý xong ${total} ảnh`;
+
+            if (failCount > 0) {
+                errorPanel.classList.remove('hidden');
+            }
+
+            if (successCount > 0) {
+                btnDownloadZip.disabled = false;
+                showToast(`Hoàn tất! Đã cắt thành công ${successCount}/${total} ảnh.`, "success");
+            } else {
+                showToast("Không có ảnh nào cắt thành công. Hãy kiểm tra lại danh sách file lỗi.", "error");
+            }
+        });
+
+        // 4. Đóng gói và tải về file ZIP
+        btnDownloadZip.addEventListener('click', async () => {
+            if (!processedZip) return;
+            
+            const originalText = btnDownloadZip.innerHTML;
+            btnDownloadZip.disabled = true;
+            btnDownloadZip.innerHTML = `<span>Đang nén file ZIP...</span>`;
+
+            try {
+                const zipBlob = await processedZip.generateAsync({ type: "blob" });
+                const downloadUrl = URL.createObjectURL(zipBlob);
+                const a = document.createElement('a');
+                a.href = downloadUrl;
+                const timestamp = new Date().toISOString().slice(0, 10);
+                a.download = `anh_chan_dung_3x4_${timestamp}.zip`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(downloadUrl);
+                showToast("Đang tải xuống file ZIP!", "success");
+            } catch (err) {
+                console.error(err);
+                showToast("Có lỗi khi nén file ZIP.", "error");
+            } finally {
+                btnDownloadZip.disabled = false;
+                btnDownloadZip.innerHTML = originalText;
+            }
+        });
+    </script>
+</body>
+</html>
